@@ -1,0 +1,9 @@
+{
+  "name": "Сканер оборудования",
+  "short_name": "Сканер",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0088cc",
+  "icons": []
+}
