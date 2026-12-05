@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Сканер оборудования</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 16px; background-color: var(--tg-theme-bg-color, #ffffff); color: var(--tg-theme-text-color, #000000); }
+        .form-group { margin-bottom: 16px; }
+        label { display: block; margin-bottom: 8px; font-weight: 500; }
+        input, select { width: 100%; padding: 12px; border: 1px solid #ccc; border-radius: 8px; box-sizing: border-box; font-size: 16px; background-color: var(--tg-theme-bg-color, #ffffff); color: var(--tg-theme-text-color, #000000); }
+        button { width: 100%; padding: 14px; border: none; border-radius: 8px; font-size: 16px; font-weight: bold; cursor: pointer; margin-bottom: 10px; }
+        .btn-scan { background-color: #0088cc; color: white; }
+        .btn-save { background-color: #34c759; color: white; }
+        .btn-save:disabled { background-color: #a0a0a0; cursor: not-allowed; }
+        .error { color: #ff3b30; font-size: 14px; margin-top: 5px; }
+    </style>
+</head>
+<body>
+
+    <h2>Учёт оборудования</h2>
+
+    <div class="form-group">
+        <label>Объект</label>
+        <!-- Выпадающий список объектов -->
+        <select id="site">
+            <option value="">Загрузка объектов...</option>
+        </select>
+    </div>
+
+    <div class="form-group">
+        <button class="btn-scan" onclick="startScan()">📷 Сканировать QR</button>
+        <div id="scanError" class="error"></div>
+    </div>
+
+    <div class="form-group">
+        <label>Серийный номер (SN)</label>
+        <input type="text" id="sn" placeholder="Отсканируйте код..." readonly>
+    </div>
+
+    <button class="btn-save" id="saveBtn" onclick="saveData()" disabled>Сохранить</button>
+
+    <script>
+        const tg = window.Telegram.WebApp;
+        tg.expand(); 
+
+        // ВСТАВЬТЕ СЮДА ВАШ URL ИЗ ШАГА 1
+        const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwg9H_0jXItoPzJBr0V-j1R2LD9OV0PcLCfGThDOHVpKez3E8tgPGXCp4SGqpq3rAZTkg/exec'; 
+
+        // 1. Загрузка списка объектов при старте
+        async function loadSites() {
+            try {
+                const response = await fetch(GOOGLE_SCRIPT_URL);
+                const data = await response.json();
+                
+                const select = document.getElementById('site');
+                select.innerHTML = '<option value="">-- Выберите объект --</option>';
+                
+                if (data.sites && data.sites.length > 0) {
+                    // Пропускаем заголовок, если он есть в таблице (опционально)
+                    data.sites.forEach(site => {
+                        if(site.toLowerCase() !== 'объект' && site.toLowerCase() !== 'объекты') {
+                            const option = document.createElement('option');
+                            option.value = site;
+                            option.text = site;
+                            select.appendChild(option);
+                        }
+                    });
+                } else {
+                    select.innerHTML = '<option value="">Список объектов пуст</option>';
+                }
+            } catch (error) {
+                console.error("Ошибка загрузки объектов:", error);
+                document.getElementById('site').innerHTML = '<option value="">Ошибка загрузки списка</option>';
+            }
+        }
+
+        // Вызываем загрузку при открытии
+        window.onload = loadSites;
+
+        // 2. Парсер (Dahua + Hikvision)
+        function parseDeviceSN(scannedString) {
+            let sn = null;
+            if (scannedString.includes('SN:')) {
+                const match = scannedString.match(/SN:([^,}]+)/);
+                if (match) sn = match[1].trim();
+            } else if (scannedString.includes('sn=')) {
+                const match = scannedString.match(/sn=([^&]+)/);
+                if (match) sn = match[1].trim();
+            } else if (/^[A-Z0-9]{9,20}$/i.test(scannedString)) {
+                sn = scannedString;
+            }
+
+            // Исключаем MAC-адреса
+            if (sn && !/^([0-9A-F]{2}[:-]){5}([0-9A-F]{2})$/i.test(sn)) {
+                return sn;
+            }
+            return null;
+        }
+
+        // 3. Сканирование
+        function startScan() {
+            document.getElementById('scanError').innerText = '';
+            
+            if (tg.showScanQrPopup) {
+                tg.showScanQrPopup({ text: "Наведите на QR-код" }, function (text) {
+                    const parsedSN = parseDeviceSN(text);
+                    
+                    if (parsedSN) {
+                        document.getElementById('sn').value = parsedSN;
+                        checkForm();
+                        tg.HapticFeedback.notificationOccurred('success');
+                        return true; 
+                    } else {
+                        document.getElementById('scanError').innerText = 'Неверный код. Наведите на QR/штрих-код с SN.';
+                        tg.HapticFeedback.notificationOccurred('error');
+                        return false;
+                    }
+                });
+            } else {
+                tg.showAlert("Обновите Telegram для использования сканера.");
+            }
+        }
+
+        // 4. Проверка заполнения (чтобы кнопка активировалась только когда есть объект и SN)
+        function checkForm() {
+            const sn = document.getElementById('sn').value;
+            const site = document.getElementById('site').value;
+            document.getElementById('saveBtn').disabled = !(sn && site);
+        }
+
+        // Следим за изменением выпадающего списка
+        document.getElementById('site').addEventListener('change', checkForm);
+
+        // 5. Сохранение
+        async function saveData() {
+            const sn = document.getElementById('sn').value;
+            const site = document.getElementById('site').value;
+            const saveBtn = document.getElementById('saveBtn');
+
+            if (!sn || !site) {
+                tg.HapticFeedback.notificationOccurred('error');
+                return tg.showAlert("Выберите объект и отсканируйте код!");
+            }
+
+            saveBtn.innerText = "Отправка...";
+            saveBtn.disabled = true;
+
+            const formData = new URLSearchParams();
+            formData.append('sn', sn);
+            formData.append('site', site);
+
+            try {
+                const response = await fetch(GOOGLE_SCRIPT_URL, {
+                    method: 'POST',
+                    body: formData,
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
+                });
+
+                const result = await response.json();
+
+                if (result.status === "success") {
+                    tg.HapticFeedback.notificationOccurred('success');
+                    tg.showAlert("Сохранено!");
+                    
+                    // Очищаем SN, объект оставляем (удобно, если сканируют несколько камер на одном объекте)
+                    document.getElementById('sn').value = '';
+                    checkForm(); 
+                } else {
+                    throw new Error(result.message);
+                }
+            } catch (error) {
+                tg.HapticFeedback.notificationOccurred('error');
+                tg.showAlert("Ошибка: " + error.message);
+                checkForm();
+            } finally {
+                saveBtn.innerText = "Сохранить";
+            }
+        }
+    </script>
+</body>
+</html>
