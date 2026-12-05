@@ -16,20 +16,27 @@
         .btn-save:disabled { background-color: #a0a0a0; cursor: not-allowed; }
         .error { color: #ff3b30; font-size: 14px; margin-top: 5px; }
 
-        /* Стили для всплывающей плашки (Toast) */
+        /* Баннер офлайн-режима */
+        #offlineBanner { display: none; background-color: #ff9500; color: white; text-align: center; padding: 10px; border-radius: 8px; margin-bottom: 16px; font-weight: bold; font-size: 14px; }
+
+        /* Всплывающая плашка (Toast) */
         #toast { visibility: hidden; min-width: 250px; background-color: #34c759; color: #fff; text-align: center; border-radius: 8px; padding: 16px; position: fixed; z-index: 1000; left: 50%; bottom: 30px; transform: translateX(-50%); font-size: 18px; font-weight: bold; box-shadow: 0 4px 12px rgba(0,0,0,0.15); opacity: 0; transition: opacity 0.3s, bottom 0.3s; }
         #toast.show { visibility: visible; opacity: 1; bottom: 50px; }
+        #toast.warning { background-color: #ff9500; }
         #toast.error { background-color: #ff3b30; }
 
-        /* Стили для списка последних сканирований */
+        /* Список последних записей */
         .recent-list { margin-top: 20px; border-top: 1px solid #ccc; padding-top: 15px; }
         .recent-list h4 { margin: 0 0 10px 0; font-size: 16px; color: #888; }
         .recent-list ul { list-style: none; padding: 0; margin: 0; }
         .recent-list li { padding: 10px; background-color: rgba(52, 199, 89, 0.1); border-left: 4px solid #34c759; margin-bottom: 8px; border-radius: 4px; font-size: 15px; display: flex; justify-content: space-between; }
+        .recent-list li.offline { background-color: rgba(255, 149, 0, 0.1); border-left-color: #ff9500; }
         .recent-list li span.tag { font-size: 12px; color: #666; }
     </style>
 </head>
 <body>
+
+    <div id="offlineBanner">📡 Нет интернета. Записи сохраняются в память телефона.</div>
 
     <h2>Учёт оборудования</h2>
 
@@ -57,6 +64,9 @@
     </div>
 
     <button class="btn-save" id="saveBtn" onclick="checkBeforeSave()" disabled>Сохранить</button>
+    
+    <!-- Кнопка ручной синхронизации (появляется при наличии офлайн-записей) -->
+    <button class="btn-scan" id="syncBtn" onclick="syncOfflineData()" style="display:none; background-color: #ff9500; margin-top: 10px;">🔄 Синхронизировать данные</button>
 
     <div class="recent-list" id="recentBlock" style="display: none;">
         <h4>Последние сохраненные:</h4>
@@ -69,15 +79,104 @@
         const tg = window.Telegram.WebApp;
         tg.expand(); 
 
-        // ВСТАВЬТЕ СЮДА ВАШ URL ИЗ GOOGLE APPS SCRIPT
+        // =====================================================================
+        // ВСТАВЬТЕ СЮДА ВАШ URL ИЗ GOOGLE APPS SCRIPT (Развернуть -> Веб-приложение)
+        // =====================================================================
         const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwg9H_0jXItoPzJBr0V-j1R2LD9OV0PcLCfGThDOHVpKez3E8tgPGXCp4SGqpq3rAZTkg/exec'; 
 
-        // 1. Загрузка списка объектов при старте
+        // --- 1. РАБОТА С ОФЛАЙН-ОЧЕРЕДЬЮ ---
+        function getQueue() {
+            return JSON.parse(localStorage.getItem('scanQueue') || '[]');
+        }
+
+        function saveToQueue(data) {
+            const queue = getQueue();
+            queue.push(data);
+            localStorage.setItem('scanQueue', JSON.stringify(queue));
+            updateOfflineUI();
+        }
+
+        function updateOfflineUI() {
+            const queue = getQueue();
+            const banner = document.getElementById('offlineBanner');
+            const syncBtn = document.getElementById('syncBtn');
+            
+            if (queue.length > 0) {
+                banner.style.display = 'block';
+                banner.innerText = `📡 В памяти ${queue.length} неотправленных записей. Ждем сеть...`;
+                syncBtn.style.display = 'block';
+                syncBtn.innerText = `🔄 Отправить ${queue.length} записей`;
+            } else {
+                banner.style.display = 'none';
+                syncBtn.style.display = 'none';
+            }
+        }
+
+        async function syncOfflineData() {
+            let queue = getQueue();
+            if (queue.length === 0) return;
+
+            const syncBtn = document.getElementById('syncBtn');
+            if (syncBtn) syncBtn.innerText = "Отправка...";
+
+            let successful = [];
+
+            for (let i = 0; i < queue.length; i++) {
+                const item = queue[i];
+                const formData = new URLSearchParams();
+                formData.append('sn', item.sn);
+                formData.append('site', item.site);
+                formData.append('tag', item.tag);
+                formData.append('overwrite', item.overwrite || 'false');
+
+                try {
+                    const response = await fetch(GOOGLE_SCRIPT_URL, {
+                        method: 'POST',
+                        body: formData,
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
+                    });
+                    const result = await response.json();
+                    
+                    if (result.status === "success") {
+                        successful.push(item);
+                    }
+                } catch (e) {
+                    console.log("Сеть недоступна, пропускаем...", e);
+                    break; // Если сеть упала, прекращаем цикл
+                }
+            }
+
+            if (successful.length > 0) {
+                // Удаляем из очереди только успешно отправленные
+                const remaining = queue.filter(item => !successful.includes(item));
+                localStorage.setItem('scanQueue', JSON.stringify(remaining));
+                updateOfflineUI();
+                
+                if (remaining.length === 0) {
+                    showToast(`✅ Все данные отправлены!`);
+                    tg.HapticFeedback.notificationOccurred('success');
+                }
+            } else {
+                updateOfflineUI();
+                if (syncBtn) syncBtn.innerText = `🔄 Отправить ${queue.length} записей`;
+            }
+        }
+
+        // Слушаем появление интернета
+        window.addEventListener('online', () => {
+            syncOfflineData();
+        });
+
+        // --- 2. ЗАГРУЗКА СПИСКА ОБЪЕКТОВ ---
         async function loadSites() {
+            const select = document.getElementById('site');
             try {
                 const response = await fetch(GOOGLE_SCRIPT_URL);
                 const data = await response.json();
-                const select = document.getElementById('site');
+                
+                if(data.sites && data.sites.length > 0) {
+                    localStorage.setItem('cachedSites', JSON.stringify(data.sites));
+                }
                 
                 select.innerHTML = '<option value="">-- Выберите объект --</option>';
                 if (data.sites && data.sites.length > 0) {
@@ -92,13 +191,25 @@
                 }
             } catch (error) {
                 console.error("Ошибка загрузки объектов:", error);
-                document.getElementById('site').innerHTML = '<option value="">Ошибка загрузки списка</option>';
+                // Если офлайн, берем объекты из кэша
+                const cachedSites = localStorage.getItem('cachedSites');
+                if (cachedSites) {
+                    select.innerHTML = '<option value="">-- Выберите объект (офлайн) --</option>';
+                    JSON.parse(cachedSites).forEach(site => {
+                        if(site.toLowerCase() !== 'объект' && site.toLowerCase() !== 'объекты') {
+                            const option = document.createElement('option');
+                            option.value = site;
+                            option.text = site;
+                            select.appendChild(option);
+                        }
+                    });
+                } else {
+                    select.innerHTML = '<option value="">Ошибка загрузки (нет сети)</option>';
+                }
             }
         }
 
-        window.onload = loadSites;
-
-        // 2. Парсер серийных номеров (Dahua + Hikvision)
+        // --- 3. ПАРСИНГ И СКАНИРОВАНИЕ ---
         function parseDeviceSN(scannedString) {
             let sn = null;
             if (scannedString.includes('SN:')) {
@@ -118,7 +229,6 @@
             return null;
         }
 
-        // 3. Сканирование
         function startScan() {
             document.getElementById('scanError').innerText = '';
             if (tg.showScanQrPopup) {
@@ -127,8 +237,7 @@
                     if (parsedSN) {
                         tg.HapticFeedback.notificationOccurred('success');
                         document.getElementById('sn').value = parsedSN;
-                        // Сбрасываем флаг перезаписи при новом сканировании
-                        document.getElementById('isOverwrite').value = 'false';
+                        document.getElementById('isOverwrite').value = 'false'; // Сброс флага
                         checkForm();
                         return true; 
                     } else {
@@ -142,51 +251,47 @@
             }
         }
 
-        // 4. Проверка заполнения формы
+        // --- 4. ВАЛИДАЦИЯ ФОРМЫ И UI ---
         function checkForm() {
             const sn = document.getElementById('sn').value;
             const site = document.getElementById('site').value;
             const tag = document.getElementById('tag').value.trim();
-            
-            // Кнопка активна только если заполнены все три поля
             document.getElementById('saveBtn').disabled = !(sn && site && tag);
         }
 
         document.getElementById('site').addEventListener('change', checkForm);
 
-        // 5. UI-уведомления
-        function showToast(message, isError = false) {
+        function showToast(message, type = 'success') {
             const toast = document.getElementById("toast");
             toast.innerText = message;
-            toast.className = "show" + (isError ? " error" : "");
-            setTimeout(function(){ toast.className = toast.className.replace("show", "").replace(" error", ""); }, 2500);
+            toast.className = "show " + type;
+            setTimeout(function(){ 
+                toast.className = toast.className.replace("show", "").replace("error", "").replace("warning", ""); 
+            }, 2500);
         }
 
         function flashScreen() {
             const originalColor = document.body.style.backgroundColor;
-            document.body.style.backgroundColor = '#d4edda'; // Светло-зеленый
-            setTimeout(() => { 
-                document.body.style.backgroundColor = originalColor || 'var(--tg-theme-bg-color, #ffffff)'; 
-            }, 300);
+            document.body.style.backgroundColor = '#d4edda';
+            setTimeout(() => { document.body.style.backgroundColor = originalColor || 'var(--tg-theme-bg-color, #ffffff)'; }, 300);
         }
 
-        function addToRecentList(sn, tag) {
+        function addToRecentList(sn, tag, isOffline = false) {
             const list = document.getElementById('recentList');
             document.getElementById('recentBlock').style.display = 'block';
             const li = document.createElement('li');
-            li.innerHTML = `<b>${sn}</b> <span class="tag">${tag}</span>`;
+            if(isOffline) li.className = 'offline';
+            li.innerHTML = `<b>${sn}</b> <span class="tag">${tag} ${isOffline ? '(офлайн)' : ''}</span>`;
             list.insertBefore(li, list.firstChild);
-            // Оставляем только 3 последние записи
             if (list.children.length > 3) list.removeChild(list.lastChild);
         }
 
-        // 6. Проверка перед сохранением (на дубли SN и Тега)
+        // --- 5. ЛОГИКА СОХРАНЕНИЯ ---
         async function checkBeforeSave() {
             const sn = document.getElementById('sn').value;
             const tag = document.getElementById('tag').value.trim();
-            const site = document.getElementById('site').value;
             
-            // Если флаг перезаписи уже стоит, пропускаем проверку и сохраняем
+            // Если флаг перезаписи уже стоит, пропускаем проверку
             if (document.getElementById('isOverwrite').value === 'true') {
                 return saveData();
             }
@@ -196,38 +301,33 @@
             saveBtn.disabled = true;
 
             try {
-                // Отправляем и SN, и Тег для проверки
+                // Проверка на дубли (только если есть сеть)
                 const response = await fetch(`${GOOGLE_SCRIPT_URL}?check=true&sn=${encodeURIComponent(sn)}&tag=${encodeURIComponent(tag)}`);
                 const data = await response.json();
                 
                 if (data.exists) {
-                    let msg = "";
-                    if (data.type === 'sn') {
-                        msg = `Камера ${sn} уже есть в базе.\nОбъект: ${data.site}\nТег: ${data.tag}\n\nПерезаписать данные?`;
-                    } else if (data.type === 'tag') {
-                        msg = `Тег "${tag}" уже используется камерой ${data.sn}.\n\nЗаменить её на текущую?`;
-                    }
+                    let msg = data.type === 'sn' 
+                        ? `Камера ${sn} уже есть в базе.\nОбъект: ${data.site}\nТег: ${data.tag}\n\nПерезаписать?`
+                        : `Тег "${tag}" уже используется камерой ${data.sn}.\n\nЗаменить её?`;
                     
-                    // Системное окно подтверждения Telegram
                     tg.showConfirm(msg, function(confirmed) {
                         if (confirmed) {
                             document.getElementById('isOverwrite').value = 'true';
-                            saveData(); // Запускаем сохранение с перезаписью
+                            saveData(); 
                         } else {
                             saveBtn.innerText = "Сохранить";
                             saveBtn.disabled = false;
                         }
                     });
                 } else {
-                    saveData(); // Дублей нет, просто сохраняем
+                    saveData(); 
                 }
             } catch (error) {
-                console.error("Ошибка проверки дублей:", error);
-                saveData(); // При ошибке сети сохраняем "как есть", чтобы не блокировать работу
+                console.warn("Нет сети для проверки дублей. Сохраняем офлайн.");
+                saveData(); 
             }
         }
 
-        // 7. Отправка данных в таблицу
         async function saveData() {
             const sn = document.getElementById('sn').value;
             const site = document.getElementById('site').value;
@@ -237,6 +337,23 @@
 
             saveBtn.innerText = "Отправка...";
             saveBtn.disabled = true;
+
+            const dataToSave = { sn, site, tag, overwrite: isOverwrite };
+
+            // Если нет интернета - сразу в очередь
+            if (!navigator.onLine) {
+                saveToQueue(dataToSave);
+                tg.HapticFeedback.notificationOccurred('warning');
+                flashScreen(); 
+                showToast(`📥 Сохранено офлайн: ${sn}`, 'warning');
+                addToRecentList(sn, tag, true);
+                
+                document.getElementById('sn').value = '';
+                document.getElementById('isOverwrite').value = 'false';
+                saveBtn.innerText = "Сохранить";
+                checkForm();
+                return;
+            }
 
             const formData = new URLSearchParams();
             formData.append('sn', sn);
@@ -256,28 +373,45 @@
                 if (result.status === "success") {
                     tg.HapticFeedback.notificationOccurred('success');
                     flashScreen(); 
+                    showToast(isOverwrite === 'true' ? `🔄 Перезаписано: ${sn}` : `✅ Сохранено: ${sn}`);
+                    addToRecentList(sn, tag, false);
                     
-                    if (isOverwrite === 'true') {
-                        showToast(`🔄 Перезаписано: ${sn}`);
-                    } else {
-                        showToast(`✅ Сохранено: ${sn}`);
-                    }
-                    
-                    addToRecentList(sn, tag);
-                    
-                    // Очищаем SN и флаг, оставляем Объект и Тег
                     document.getElementById('sn').value = '';
                     document.getElementById('isOverwrite').value = 'false';
-                    checkForm(); 
                 } else {
-                    throw new Error(result.message);
+                    throw new Error("Ошибка сервера");
                 }
             } catch (error) {
-                tg.HapticFeedback.notificationOccurred('error');
-                showToast("Ошибка сети! Не сохранено", true);
+                // Если сеть упала во время отправки - сохраняем в офлайн
+                console.warn("Ошибка отправки, сохраняем офлайн", error);
+                saveToQueue(dataToSave);
+                tg.HapticFeedback.notificationOccurred('warning');
+                flashScreen(); 
+                showToast(`📥 Сохранено офлайн: ${sn}`, 'warning');
+                addToRecentList(sn, tag, true);
+                
+                document.getElementById('sn').value = '';
+                document.getElementById('isOverwrite').value = 'false';
+            } finally {
                 saveBtn.innerText = "Сохранить";
-                saveBtn.disabled = false;
+                checkForm();
             }
+        }
+
+        // --- 6. ИНИЦИАЛИЗАЦИЯ ---
+        window.onload = () => {
+            loadSites();
+            updateOfflineUI();
+            setTimeout(syncOfflineData, 1000); // Пробуем синхронизировать при открытии
+        };
+
+        // --- 7. РЕГИСТРАЦИЯ SERVICE WORKER (Офлайн-запуск) ---
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js')
+                    .then(reg => console.log('Service Worker зарегистрирован!'))
+                    .catch(err => console.log('Ошибка Service Worker:', err));
+            });
         }
     </script>
 </body>
