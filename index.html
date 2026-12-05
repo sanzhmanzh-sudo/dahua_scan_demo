@@ -17,49 +17,15 @@
         .error { color: #ff3b30; font-size: 14px; margin-top: 5px; }
 
         /* Стили для всплывающей плашки (Toast) */
-        #toast {
-            visibility: hidden;
-            min-width: 250px;
-            background-color: #34c759;
-            color: #fff;
-            text-align: center;
-            border-radius: 8px;
-            padding: 16px;
-            position: fixed;
-            z-index: 1000;
-            left: 50%;
-            bottom: 30px;
-            transform: translateX(-50%);
-            font-size: 18px;
-            font-weight: bold;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-            opacity: 0;
-            transition: opacity 0.3s, bottom 0.3s;
-        }
-        #toast.show {
-            visibility: visible;
-            opacity: 1;
-            bottom: 50px;
-        }
+        #toast { visibility: hidden; min-width: 250px; background-color: #34c759; color: #fff; text-align: center; border-radius: 8px; padding: 16px; position: fixed; z-index: 1000; left: 50%; bottom: 30px; transform: translateX(-50%); font-size: 18px; font-weight: bold; box-shadow: 0 4px 12px rgba(0,0,0,0.15); opacity: 0; transition: opacity 0.3s, bottom 0.3s; }
+        #toast.show { visibility: visible; opacity: 1; bottom: 50px; }
+        #toast.error { background-color: #ff3b30; }
 
         /* Стили для списка последних сканирований */
-        .recent-list {
-            margin-top: 20px;
-            border-top: 1px solid #ccc;
-            padding-top: 15px;
-        }
+        .recent-list { margin-top: 20px; border-top: 1px solid #ccc; padding-top: 15px; }
         .recent-list h4 { margin: 0 0 10px 0; font-size: 16px; color: #888; }
         .recent-list ul { list-style: none; padding: 0; margin: 0; }
-        .recent-list li {
-            padding: 10px;
-            background-color: rgba(52, 199, 89, 0.1);
-            border-left: 4px solid #34c759;
-            margin-bottom: 8px;
-            border-radius: 4px;
-            font-size: 15px;
-            display: flex;
-            justify-content: space-between;
-        }
+        .recent-list li { padding: 10px; background-color: rgba(52, 199, 89, 0.1); border-left: 4px solid #34c759; margin-bottom: 8px; border-radius: 4px; font-size: 15px; display: flex; justify-content: space-between; }
         .recent-list li span.tag { font-size: 12px; color: #666; }
     </style>
 </head>
@@ -76,7 +42,7 @@
 
     <div class="form-group">
         <label>Тег проекта</label>
-        <input type="text" id="tag" placeholder="Например: CAM1-2" oninput="checkForm()">
+        <input type="text" id="tag" placeholder="Например: Входная дверь" oninput="checkForm()">
     </div>
 
     <div class="form-group">
@@ -87,27 +53,26 @@
     <div class="form-group">
         <label>Серийный номер (SN)</label>
         <input type="text" id="sn" placeholder="Отсканируйте код..." readonly>
+        <input type="hidden" id="isOverwrite" value="false">
     </div>
 
-    <button class="btn-save" id="saveBtn" onclick="saveData()" disabled>Сохранить</button>
+    <button class="btn-save" id="saveBtn" onclick="checkBeforeSave()" disabled>Сохранить</button>
 
-    <!-- Блок для отображения последних сканирований -->
     <div class="recent-list" id="recentBlock" style="display: none;">
         <h4>Последние сохраненные:</h4>
         <ul id="recentList"></ul>
     </div>
 
-    <!-- Плашка уведомления -->
     <div id="toast">Сохранено!</div>
 
     <script>
         const tg = window.Telegram.WebApp;
         tg.expand(); 
 
-        // ВСТАВЬТЕ СЮДА ВАШ URL ИЗ ШАГА 1
+        // ВСТАВЬТЕ СЮДА ВАШ URL ИЗ GOOGLE APPS SCRIPT
         const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwg9H_0jXItoPzJBr0V-j1R2LD9OV0PcLCfGThDOHVpKez3E8tgPGXCp4SGqpq3rAZTkg/exec'; 
 
-        // 1. Загрузка списка объектов
+        // 1. Загрузка списка объектов при старте
         async function loadSites() {
             try {
                 const response = await fetch(GOOGLE_SCRIPT_URL);
@@ -115,7 +80,6 @@
                 const select = document.getElementById('site');
                 
                 select.innerHTML = '<option value="">-- Выберите объект --</option>';
-                
                 if (data.sites && data.sites.length > 0) {
                     data.sites.forEach(site => {
                         if(site.toLowerCase() !== 'объект' && site.toLowerCase() !== 'объекты') {
@@ -125,8 +89,6 @@
                             select.appendChild(option);
                         }
                     });
-                } else {
-                    select.innerHTML = '<option value="">Список объектов пуст</option>';
                 }
             } catch (error) {
                 console.error("Ошибка загрузки объектов:", error);
@@ -136,7 +98,7 @@
 
         window.onload = loadSites;
 
-        // 2. Парсер
+        // 2. Парсер серийных номеров (Dahua + Hikvision)
         function parseDeviceSN(scannedString) {
             let sn = null;
             if (scannedString.includes('SN:')) {
@@ -148,9 +110,10 @@
             } else if (/^[A-Z0-9]{9,20}$/i.test(scannedString)) {
                 sn = scannedString;
             }
-
+            
+            // Проверка на MAC-адрес и приведение к ВЕРХНЕМУ регистру
             if (sn && !/^([0-9A-F]{2}[:-]){5}([0-9A-F]{2})$/i.test(sn)) {
-                return sn;
+                return sn.toUpperCase(); 
             }
             return null;
         }
@@ -158,15 +121,15 @@
         // 3. Сканирование
         function startScan() {
             document.getElementById('scanError').innerText = '';
-            
             if (tg.showScanQrPopup) {
                 tg.showScanQrPopup({ text: "Наведите на QR-код" }, function (text) {
                     const parsedSN = parseDeviceSN(text);
-                    
                     if (parsedSN) {
-                        document.getElementById('sn').value = parsedSN;
-                        checkForm();
                         tg.HapticFeedback.notificationOccurred('success');
+                        document.getElementById('sn').value = parsedSN;
+                        // Сбрасываем флаг перезаписи при новом сканировании
+                        document.getElementById('isOverwrite').value = 'false';
+                        checkForm();
                         return true; 
                     } else {
                         document.getElementById('scanError').innerText = 'Неверный код. Наведите на QR/штрих-код с SN.';
@@ -179,66 +142,98 @@
             }
         }
 
-        // 4. Проверка заполнения
+        // 4. Проверка заполнения формы
         function checkForm() {
             const sn = document.getElementById('sn').value;
             const site = document.getElementById('site').value;
             const tag = document.getElementById('tag').value.trim();
             
+            // Кнопка активна только если заполнены все три поля
             document.getElementById('saveBtn').disabled = !(sn && site && tag);
         }
 
         document.getElementById('site').addEventListener('change', checkForm);
 
-        // 5. Вспомогательные функции для UI
-        function showToast(message) {
+        // 5. UI-уведомления
+        function showToast(message, isError = false) {
             const toast = document.getElementById("toast");
             toast.innerText = message;
-            toast.className = "show";
-            
-            // Прячем через 2.5 секунды
-            setTimeout(function(){ 
-                toast.className = toast.className.replace("show", ""); 
-            }, 2500);
+            toast.className = "show" + (isError ? " error" : "");
+            setTimeout(function(){ toast.className = toast.className.replace("show", "").replace(" error", ""); }, 2500);
         }
 
         function flashScreen() {
-            // Мгновенная зеленая вспышка фона
             const originalColor = document.body.style.backgroundColor;
             document.body.style.backgroundColor = '#d4edda'; // Светло-зеленый
-            setTimeout(() => {
-                document.body.style.backgroundColor = originalColor || 'var(--tg-theme-bg-color, #ffffff)';
+            setTimeout(() => { 
+                document.body.style.backgroundColor = originalColor || 'var(--tg-theme-bg-color, #ffffff)'; 
             }, 300);
         }
 
         function addToRecentList(sn, tag) {
-            const block = document.getElementById('recentBlock');
             const list = document.getElementById('recentList');
-            block.style.display = 'block';
-
+            document.getElementById('recentBlock').style.display = 'block';
             const li = document.createElement('li');
             li.innerHTML = `<b>${sn}</b> <span class="tag">${tag}</span>`;
-            
-            // Добавляем в начало списка
             list.insertBefore(li, list.firstChild);
+            // Оставляем только 3 последние записи
+            if (list.children.length > 3) list.removeChild(list.lastChild);
+        }
 
-            // Оставляем только последние 3 записи
-            if (list.children.length > 3) {
-                list.removeChild(list.lastChild);
+        // 6. Проверка перед сохранением (на дубли SN и Тега)
+        async function checkBeforeSave() {
+            const sn = document.getElementById('sn').value;
+            const tag = document.getElementById('tag').value.trim();
+            const site = document.getElementById('site').value;
+            
+            // Если флаг перезаписи уже стоит, пропускаем проверку и сохраняем
+            if (document.getElementById('isOverwrite').value === 'true') {
+                return saveData();
+            }
+
+            const saveBtn = document.getElementById('saveBtn');
+            saveBtn.innerText = "Проверка...";
+            saveBtn.disabled = true;
+
+            try {
+                // Отправляем и SN, и Тег для проверки
+                const response = await fetch(`${GOOGLE_SCRIPT_URL}?check=true&sn=${encodeURIComponent(sn)}&tag=${encodeURIComponent(tag)}`);
+                const data = await response.json();
+                
+                if (data.exists) {
+                    let msg = "";
+                    if (data.type === 'sn') {
+                        msg = `Камера ${sn} уже есть в базе.\nОбъект: ${data.site}\nТег: ${data.tag}\n\nПерезаписать данные?`;
+                    } else if (data.type === 'tag') {
+                        msg = `Тег "${tag}" уже используется камерой ${data.sn}.\n\nЗаменить её на текущую?`;
+                    }
+                    
+                    // Системное окно подтверждения Telegram
+                    tg.showConfirm(msg, function(confirmed) {
+                        if (confirmed) {
+                            document.getElementById('isOverwrite').value = 'true';
+                            saveData(); // Запускаем сохранение с перезаписью
+                        } else {
+                            saveBtn.innerText = "Сохранить";
+                            saveBtn.disabled = false;
+                        }
+                    });
+                } else {
+                    saveData(); // Дублей нет, просто сохраняем
+                }
+            } catch (error) {
+                console.error("Ошибка проверки дублей:", error);
+                saveData(); // При ошибке сети сохраняем "как есть", чтобы не блокировать работу
             }
         }
 
-        // 6. Сохранение
+        // 7. Отправка данных в таблицу
         async function saveData() {
             const sn = document.getElementById('sn').value;
             const site = document.getElementById('site').value;
             const tag = document.getElementById('tag').value.trim();
+            const isOverwrite = document.getElementById('isOverwrite').value;
             const saveBtn = document.getElementById('saveBtn');
-
-            if (!sn || !site || !tag) {
-                tg.HapticFeedback.notificationOccurred('error');
-                return tg.showAlert("Заполните все поля и отсканируйте код!");
-            }
 
             saveBtn.innerText = "Отправка...";
             saveBtn.disabled = true;
@@ -247,6 +242,7 @@
             formData.append('sn', sn);
             formData.append('site', site);
             formData.append('tag', tag);
+            formData.append('overwrite', isOverwrite);
 
             try {
                 const response = await fetch(GOOGLE_SCRIPT_URL, {
@@ -258,24 +254,29 @@
                 const result = await response.json();
 
                 if (result.status === "success") {
-                    // --- ЯВНОЕ ПОДТВЕРЖДЕНИЕ ---
                     tg.HapticFeedback.notificationOccurred('success');
-                    flashScreen(); // Зеленая вспышка
-                    showToast(`✅ Сохранено: ${sn}`); // Всплывающая плашка
-                    addToRecentList(sn, tag); // Запись в историю на экране
+                    flashScreen(); 
                     
-                    // Очищаем SN, объект и тег оставляем
+                    if (isOverwrite === 'true') {
+                        showToast(`🔄 Перезаписано: ${sn}`);
+                    } else {
+                        showToast(`✅ Сохранено: ${sn}`);
+                    }
+                    
+                    addToRecentList(sn, tag);
+                    
+                    // Очищаем SN и флаг, оставляем Объект и Тег
                     document.getElementById('sn').value = '';
+                    document.getElementById('isOverwrite').value = 'false';
                     checkForm(); 
                 } else {
                     throw new Error(result.message);
                 }
             } catch (error) {
                 tg.HapticFeedback.notificationOccurred('error');
-                tg.showAlert("Ошибка сети! Не сохранено: " + error.message);
-                checkForm();
-            } finally {
+                showToast("Ошибка сети! Не сохранено", true);
                 saveBtn.innerText = "Сохранить";
+                saveBtn.disabled = false;
             }
         }
     </script>
