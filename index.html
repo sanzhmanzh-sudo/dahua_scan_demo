@@ -6,7 +6,7 @@
     <title>Сканер оборудования</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 16px; background-color: var(--tg-theme-bg-color, #ffffff); color: var(--tg-theme-text-color, #000000); }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 16px; background-color: var(--tg-theme-bg-color, #ffffff); color: var(--tg-theme-text-color, #000000); transition: background-color 0.3s; }
         .form-group { margin-bottom: 16px; }
         label { display: block; margin-bottom: 8px; font-weight: 500; }
         input, select { width: 100%; padding: 12px; border: 1px solid #ccc; border-radius: 8px; box-sizing: border-box; font-size: 16px; background-color: var(--tg-theme-bg-color, #ffffff); color: var(--tg-theme-text-color, #000000); }
@@ -15,6 +15,52 @@
         .btn-save { background-color: #34c759; color: white; }
         .btn-save:disabled { background-color: #a0a0a0; cursor: not-allowed; }
         .error { color: #ff3b30; font-size: 14px; margin-top: 5px; }
+
+        /* Стили для всплывающей плашки (Toast) */
+        #toast {
+            visibility: hidden;
+            min-width: 250px;
+            background-color: #34c759;
+            color: #fff;
+            text-align: center;
+            border-radius: 8px;
+            padding: 16px;
+            position: fixed;
+            z-index: 1000;
+            left: 50%;
+            bottom: 30px;
+            transform: translateX(-50%);
+            font-size: 18px;
+            font-weight: bold;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            opacity: 0;
+            transition: opacity 0.3s, bottom 0.3s;
+        }
+        #toast.show {
+            visibility: visible;
+            opacity: 1;
+            bottom: 50px;
+        }
+
+        /* Стили для списка последних сканирований */
+        .recent-list {
+            margin-top: 20px;
+            border-top: 1px solid #ccc;
+            padding-top: 15px;
+        }
+        .recent-list h4 { margin: 0 0 10px 0; font-size: 16px; color: #888; }
+        .recent-list ul { list-style: none; padding: 0; margin: 0; }
+        .recent-list li {
+            padding: 10px;
+            background-color: rgba(52, 199, 89, 0.1);
+            border-left: 4px solid #34c759;
+            margin-bottom: 8px;
+            border-radius: 4px;
+            font-size: 15px;
+            display: flex;
+            justify-content: space-between;
+        }
+        .recent-list li span.tag { font-size: 12px; color: #666; }
     </style>
 </head>
 <body>
@@ -23,10 +69,14 @@
 
     <div class="form-group">
         <label>Объект</label>
-        <!-- Выпадающий список объектов -->
         <select id="site">
             <option value="">Загрузка объектов...</option>
         </select>
+    </div>
+
+    <div class="form-group">
+        <label>Тег проекта</label>
+        <input type="text" id="tag" placeholder="Например: Склад №1" oninput="checkForm()">
     </div>
 
     <div class="form-group">
@@ -41,24 +91,32 @@
 
     <button class="btn-save" id="saveBtn" onclick="saveData()" disabled>Сохранить</button>
 
+    <!-- Блок для отображения последних сканирований -->
+    <div class="recent-list" id="recentBlock" style="display: none;">
+        <h4>Последние сохраненные:</h4>
+        <ul id="recentList"></ul>
+    </div>
+
+    <!-- Плашка уведомления -->
+    <div id="toast">Сохранено!</div>
+
     <script>
         const tg = window.Telegram.WebApp;
         tg.expand(); 
 
         // ВСТАВЬТЕ СЮДА ВАШ URL ИЗ ШАГА 1
-        const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwg9H_0jXItoPzJBr0V-j1R2LD9OV0PcLCfGThDOHVpKez3E8tgPGXCp4SGqpq3rAZTkg/exec'; 
+        const GOOGLE_SCRIPT_URL = 'ВАШ_URL_ИЗ_ШАГА_1'; 
 
-        // 1. Загрузка списка объектов при старте
+        // 1. Загрузка списка объектов
         async function loadSites() {
             try {
                 const response = await fetch(GOOGLE_SCRIPT_URL);
                 const data = await response.json();
-                
                 const select = document.getElementById('site');
+                
                 select.innerHTML = '<option value="">-- Выберите объект --</option>';
                 
                 if (data.sites && data.sites.length > 0) {
-                    // Пропускаем заголовок, если он есть в таблице (опционально)
                     data.sites.forEach(site => {
                         if(site.toLowerCase() !== 'объект' && site.toLowerCase() !== 'объекты') {
                             const option = document.createElement('option');
@@ -76,10 +134,9 @@
             }
         }
 
-        // Вызываем загрузку при открытии
         window.onload = loadSites;
 
-        // 2. Парсер (Dahua + Hikvision)
+        // 2. Парсер
         function parseDeviceSN(scannedString) {
             let sn = null;
             if (scannedString.includes('SN:')) {
@@ -92,7 +149,6 @@
                 sn = scannedString;
             }
 
-            // Исключаем MAC-адреса
             if (sn && !/^([0-9A-F]{2}[:-]){5}([0-9A-F]{2})$/i.test(sn)) {
                 return sn;
             }
@@ -123,25 +179,65 @@
             }
         }
 
-        // 4. Проверка заполнения (чтобы кнопка активировалась только когда есть объект и SN)
+        // 4. Проверка заполнения
         function checkForm() {
             const sn = document.getElementById('sn').value;
             const site = document.getElementById('site').value;
-            document.getElementById('saveBtn').disabled = !(sn && site);
+            const tag = document.getElementById('tag').value.trim();
+            
+            document.getElementById('saveBtn').disabled = !(sn && site && tag);
         }
 
-        // Следим за изменением выпадающего списка
         document.getElementById('site').addEventListener('change', checkForm);
 
-        // 5. Сохранение
+        // 5. Вспомогательные функции для UI
+        function showToast(message) {
+            const toast = document.getElementById("toast");
+            toast.innerText = message;
+            toast.className = "show";
+            
+            // Прячем через 2.5 секунды
+            setTimeout(function(){ 
+                toast.className = toast.className.replace("show", ""); 
+            }, 2500);
+        }
+
+        function flashScreen() {
+            // Мгновенная зеленая вспышка фона
+            const originalColor = document.body.style.backgroundColor;
+            document.body.style.backgroundColor = '#d4edda'; // Светло-зеленый
+            setTimeout(() => {
+                document.body.style.backgroundColor = originalColor || 'var(--tg-theme-bg-color, #ffffff)';
+            }, 300);
+        }
+
+        function addToRecentList(sn, tag) {
+            const block = document.getElementById('recentBlock');
+            const list = document.getElementById('recentList');
+            block.style.display = 'block';
+
+            const li = document.createElement('li');
+            li.innerHTML = `<b>${sn}</b> <span class="tag">${tag}</span>`;
+            
+            // Добавляем в начало списка
+            list.insertBefore(li, list.firstChild);
+
+            // Оставляем только последние 3 записи
+            if (list.children.length > 3) {
+                list.removeChild(list.lastChild);
+            }
+        }
+
+        // 6. Сохранение
         async function saveData() {
             const sn = document.getElementById('sn').value;
             const site = document.getElementById('site').value;
+            const tag = document.getElementById('tag').value.trim();
             const saveBtn = document.getElementById('saveBtn');
 
-            if (!sn || !site) {
+            if (!sn || !site || !tag) {
                 tg.HapticFeedback.notificationOccurred('error');
-                return tg.showAlert("Выберите объект и отсканируйте код!");
+                return tg.showAlert("Заполните все поля и отсканируйте код!");
             }
 
             saveBtn.innerText = "Отправка...";
@@ -150,6 +246,7 @@
             const formData = new URLSearchParams();
             formData.append('sn', sn);
             formData.append('site', site);
+            formData.append('tag', tag);
 
             try {
                 const response = await fetch(GOOGLE_SCRIPT_URL, {
@@ -161,10 +258,13 @@
                 const result = await response.json();
 
                 if (result.status === "success") {
+                    // --- ЯВНОЕ ПОДТВЕРЖДЕНИЕ ---
                     tg.HapticFeedback.notificationOccurred('success');
-                    tg.showAlert("Сохранено!");
+                    flashScreen(); // Зеленая вспышка
+                    showToast(`✅ Сохранено: ${sn}`); // Всплывающая плашка
+                    addToRecentList(sn, tag); // Запись в историю на экране
                     
-                    // Очищаем SN, объект оставляем (удобно, если сканируют несколько камер на одном объекте)
+                    // Очищаем SN, объект и тег оставляем
                     document.getElementById('sn').value = '';
                     checkForm(); 
                 } else {
@@ -172,7 +272,7 @@
                 }
             } catch (error) {
                 tg.HapticFeedback.notificationOccurred('error');
-                tg.showAlert("Ошибка: " + error.message);
+                tg.showAlert("Ошибка сети! Не сохранено: " + error.message);
                 checkForm();
             } finally {
                 saveBtn.innerText = "Сохранить";
