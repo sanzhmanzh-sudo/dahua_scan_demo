@@ -1,25 +1,29 @@
-const CACHE_NAME = 'scanner-cache-v1';
+const CACHE_NAME = 'scanner-cache-v7'; // Версия кэша (меняйте при обновлении HTML)
 const ASSETS = [
-  './',
-  './index.html',
-  'https://telegram.org/js/telegram-web-app.js' // Кэшируем и скрипт Telegram
+    './',
+    './index.html',
+    './manifest.json',
+    'https://telegram.org/js/telegram-web-app.js',
+    'https://unpkg.com/html5-qrcode'
 ];
 
-// Установка (скачиваем файлы в память)
 self.addEventListener('install', (e) => {
-  e.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
-  );
+    e.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)));
+    self.skipWaiting();
 });
 
-// Перехват запросов (отдаем из памяти, если нет сети)
-self.addEventListener('fetch', (e) => {
-  // Не кэшируем запросы к Google Apps Script (чтобы проверка дублей работала только онлайн)
-  if (e.request.url.includes('script.google.com')) return;
+self.addEventListener('activate', (e) => {
+    e.waitUntil(caches.keys().then((keys) => Promise.all(
+        keys.map((key) => key !== CACHE_NAME && caches.delete(key))
+    )));
+    self.clients.claim();
+});
 
-  e.respondWith(
-    caches.match(e.request).then((response) => {
-      return response || fetch(e.request);
-    })
-  );
+self.addEventListener('fetch', (e) => {
+    if (e.request.method !== 'GET') return;
+    if (e.request.url.includes('script.google.com')) {
+        e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+        return;
+    }
+    e.respondWith(caches.match(e.request).then((response) => response || fetch(e.request)));
 });
