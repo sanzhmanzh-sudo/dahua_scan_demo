@@ -1,4 +1,4 @@
-const CACHE_NAME = 'scanner-cache-v11'; // Версия кэша
+const CACHE_NAME = 'scanner-cache-v12'; // <-- ОБНОВЛЕНО
 const ASSETS = [
     './',
     './index.html',
