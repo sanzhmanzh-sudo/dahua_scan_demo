@@ -6,10 +6,15 @@
     <title>Сканер оборудования</title>
     <link rel="manifest" href="manifest.json">
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <!-- Подключаем библиотеку для сканирования штрих-кодов -->
     <script src="https://unpkg.com/html5-qrcode"></script>
     <style>
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 16px; background-color: var(--tg-theme-bg-color, #ffffff); color: var(--tg-theme-text-color, #000000); }
+        
+        /* ВКЛАДКИ */
+        .tabs { display: flex; gap: 8px; margin-bottom: 20px; background: var(--tg-theme-secondary-bg-color, #f0f0f0); padding: 4px; border-radius: 10px; }
+        .tab-btn { flex: 1; padding: 10px; border: none; border-radius: 8px; font-size: 14px; font-weight: bold; cursor: pointer; background: transparent; color: var(--tg-theme-text-color, #000); transition: 0.2s; }
+        .tab-btn.active { background: var(--tg-theme-bg-color, #fff); box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+
         .form-group { margin-bottom: 16px; }
         label { display: block; margin-bottom: 8px; font-weight: 500; font-size: 14px; color: var(--tg-theme-hint-color, #666); }
         input, select { width: 100%; padding: 12px; border: 1px solid #ccc; border-radius: 8px; box-sizing: border-box; font-size: 16px; background-color: var(--tg-theme-bg-color, #ffffff); color: var(--tg-theme-text-color, #000000); }
@@ -30,17 +35,21 @@
 
         #offlineBadge { display: none; background: #ff3b30; color: white; text-align: center; padding: 8px; border-radius: 8px; margin-bottom: 15px; font-size: 14px; font-weight: bold; }
         
-        /* Стили для контейнера камеры (штрих-коды) */
         #scanner-container { display: none; text-align: center; margin-bottom: 16px; background: #000; border-radius: 8px; overflow: hidden; }
         #reader { width: 100%; }
         
-        .history-item { background: var(--tg-theme-secondary-bg-color, #f0f0f0); padding: 12px; border-radius: 8px; margin-bottom: 10px; }
-        .history-item .sn { font-weight: bold; font-size: 16px; }
-        .history-item .meta { font-size: 13px; color: var(--tg-theme-hint-color, #666); margin: 4px 0; }
-        .history-actions { display: flex; gap: 8px; margin-top: 8px; }
-        .history-actions button { padding: 6px; font-size: 12px; margin: 0; }
-        .btn-edit { background: #ff9500; color: white; }
-        .btn-delete { background: #ff3b30; color: white; }
+        /* СПИСОК ИСТОРИИ */
+        .history-item { background: var(--tg-theme-secondary-bg-color, #f0f0f0); padding: 14px; border-radius: 8px; margin-bottom: 10px; }
+        .history-tag { font-weight: bold; font-size: 18px; color: var(--tg-theme-text-color, #000); margin-bottom: 4px; }
+        .history-site { font-size: 14px; font-weight: 500; color: var(--tg-theme-text-color, #000); margin-bottom: 4px; }
+        .history-sn { font-size: 12px; color: #888; margin-bottom: 8px; }
+        
+        /* КНОПКИ ДЕЙСТВИЙ */
+        .history-actions { display: flex; gap: 8px; margin-top: 10px; align-items: stretch; }
+        .history-actions button { padding: 10px; font-size: 13px; margin: 0; }
+        
+        .btn-edit { background: #ff9500; color: white; flex: 1; } 
+        .btn-rescan { background: #007aff; color: white; flex: 1.5; } 
     </style>
 </head>
 <body>
@@ -52,41 +61,47 @@
         <button id="syncBtn" class="sync-btn" onclick="manualSync()" style="display: none;">Синхронизировать</button>
     </div>
 
-    <h2>Учёт оборудования</h2>
-
-    <div class="form-group">
-        <label>Объект</label>
-        <select id="site"><option value="">Загрузка...</option></select>
-        <button class="btn-add-site" onclick="promptAddSite()">➕ Добавить новый объект</button>
-    </div>
-    
-    <!-- Камера для штрих-кодов -->
-    <div id="scanner-container">
-        <div id="reader"></div>
-        <button class="btn-close-scanner" onclick="stopBarcodeScanner()">Закрыть камеру</button>
+    <!-- ВКЛАДКИ (МЕНЮ) -->
+    <div class="tabs">
+        <button class="tab-btn active" id="tab-btn-scanner" onclick="switchTab('scanner')">📷 Сканер</button>
+        <button class="tab-btn" id="tab-btn-history" onclick="switchTab('history')">📋 Мои сканирования</button>
     </div>
 
-    <!-- Кнопки сканирования -->
-    <div class="form-group" id="scan-buttons-group">
-        <button class="btn-scan-qr" onclick="startNativeScan('new')">📷 Сканировать QR (быстро)</button>
-        <button class="btn-scan-barcode" onclick="startBarcodeScan('new')">🔲 Нет QR? Сканировать штрих-код</button>
-        <div id="scanError" class="error"></div>
-    </div>
-    
-    <div class="form-group">
-        <label>Серийный номер (SN)</label>
-        <input type="text" id="sn" placeholder="Отсканируйте код..." readonly>
-    </div>
-    <div class="form-group">
-        <label>Тег / Примечание</label>
-        <input type="text" id="tag" placeholder="Например: CAM1-2" inputmode="latin-name" pattern="[A-Z0-9\-]+" style="text-transform: uppercase;">
-    </div>
-    <button class="btn-save" id="saveBtn" onclick="saveData()" disabled>Сохранить</button>
+    <!-- ЭКРАН 1: СКАНЕР -->
+    <div id="view-scanner">
+        <div class="form-group">
+            <label>Объект</label>
+            <select id="site"><option value="">Загрузка...</option></select>
+            <button class="btn-add-site" onclick="promptAddSite()">➕ Добавить новый объект</button>
+        </div>
+        
+        <div id="scanner-container">
+            <div id="reader"></div>
+            <button class="btn-close-scanner" onclick="stopBarcodeScanner()">Закрыть камеру</button>
+        </div>
 
-    <hr style="margin: 24px 0; border: none; border-top: 1px solid #ccc;">
+        <div class="form-group" id="scan-buttons-group">
+            <button class="btn-scan-qr" onclick="startNativeScan('new')">📷 Сканировать QR (быстро)</button>
+            <button class="btn-scan-barcode" onclick="startBarcodeScan('new')">🔲 Нет QR? Сканировать штрих-код</button>
+            <div id="scanError" class="error"></div>
+        </div>
+        
+        <div class="form-group">
+            <label>Серийный номер (SN)</label>
+            <input type="text" id="sn" placeholder="Отсканируйте код..." readonly>
+        </div>
+        <div class="form-group">
+            <label>Тег / Примечание</label>
+            <input type="text" id="tag" placeholder="Например: CAM1-2" inputmode="latin-name" pattern="[A-Z0-9\-]+" style="text-transform: uppercase;">
+        </div>
+        <button class="btn-save" id="saveBtn" onclick="saveData()" disabled>Сохранить</button>
+    </div>
 
-    <h3>Мои сканирования</h3>
-    <div id="historyList"></div>
+    <!-- ЭКРАН 2: ИСТОРИЯ -->
+    <div id="view-history" style="display: none;">
+        <h3>Мои сканирования</h3>
+        <div id="historyList"></div>
+    </div>
 
     <script>
         const tg = window.Telegram.WebApp;
@@ -101,6 +116,60 @@
         let html5QrCode = null;
         let scanMode = 'new';
         let editUuid = null;
+
+        // --- ЗВУКОВОЙ ДВИЖОК ---
+        let audioCtx;
+        function initAudio() {
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+        }
+
+        function playSound(type) {
+            initAudio();
+            if (!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+
+            if (type === 'success') {
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+                osc.frequency.setValueAtTime(1320, audioCtx.currentTime + 0.1);
+                gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.2);
+            } else if (type === 'error') {
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+                gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.3);
+            } else if (type === 'beep') {
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(600, audioCtx.currentTime);
+                gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+            }
+        }
+
+        // --- ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК ---
+        function switchTab(tab) {
+            initAudio(); 
+            if (tab === 'scanner') {
+                document.getElementById('view-scanner').style.display = 'block';
+                document.getElementById('view-history').style.display = 'none';
+                document.getElementById('tab-btn-scanner').classList.add('active');
+                document.getElementById('tab-btn-history').classList.remove('active');
+            } else {
+                stopBarcodeScanner(); 
+                document.getElementById('view-scanner').style.display = 'none';
+                document.getElementById('view-history').style.display = 'block';
+                document.getElementById('tab-btn-scanner').classList.remove('active');
+                document.getElementById('tab-btn-history').classList.add('active');
+            }
+        }
 
         function generateUUID() {
             return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
@@ -208,8 +277,10 @@
             formData.append('action', 'add_site');
             formData.append('new_site', cleanName);
             sendOrQueue(formData);
-            tg.showAlert("Объект добавлен!");
+            
+            playSound('success');
             tg.HapticFeedback.notificationOccurred('success');
+            tg.showAlert("Объект добавлен!");
         }
 
         function parseDeviceSN(str) {
@@ -228,23 +299,26 @@
         function handleScanResult(decodedText, mode, uuid) {
             const parsedSN = parseDeviceSN(decodedText);
             if (parsedSN) {
+                playSound('success');
                 tg.HapticFeedback.notificationOccurred('success');
                 if (mode === 'new') {
                     document.getElementById('sn').value = parsedSN;
                     checkForm();
                 } else if (mode === 'edit') {
-                    updateScan(uuid, parsedSN, null);
+                    executeUpdate(uuid, parsedSN, null);
                 }
                 return true;
             } else {
-                document.getElementById('scanError').innerText = 'Неверный код.';
+                playSound('error');
                 tg.HapticFeedback.notificationOccurred('error');
+                document.getElementById('scanError').innerText = 'Неверный код.';
                 return false;
             }
         }
 
-        // --- 1. НАТИВНЫЙ СКАНЕР TELEGRAM (QR) ---
         function startNativeScan(mode, uuid = null) {
+            initAudio();
+            playSound('beep');
             scanMode = mode;
             editUuid = uuid;
             document.getElementById('scanError').innerText = '';
@@ -254,12 +328,13 @@
                     return handleScanResult(text, scanMode, editUuid);
                 });
             } else {
-                tg.showAlert("Обновите Telegram для использования сканера.");
+                tg.showAlert("Обновите Telegram.");
             }
         }
 
-        // --- 2. ВСТРОЕННЫЙ СКАНЕР (ШТРИХ-КОДЫ) ---
         function startBarcodeScan(mode, uuid = null) {
+            initAudio();
+            playSound('beep');
             scanMode = mode;
             editUuid = uuid;
             document.getElementById('scanError').innerText = '';
@@ -267,15 +342,11 @@
             document.getElementById('scan-buttons-group').style.display = 'none';
             document.getElementById('scanner-container').style.display = 'block';
 
-            if (!html5QrCode) {
-                html5QrCode = new Html5Qrcode("reader");
-            }
-
-            const config = { fps: 10, qrbox: { width: 250, height: 100 } }; // Прямоугольник для штрих-кодов
+            if (!html5QrCode) html5QrCode = new Html5Qrcode("reader");
+            const config = { fps: 10, qrbox: { width: 250, height: 100 } };
 
             html5QrCode.start(
-                { facingMode: "environment" },
-                config,
+                { facingMode: "environment" }, config,
                 (decodedText) => {
                     if (handleScanResult(decodedText, scanMode, editUuid)) {
                         stopBarcodeScanner();
@@ -305,7 +376,7 @@
         }
         document.getElementById('site').addEventListener('change', checkForm);
 
-        // --- ИСТОРИЯ ---
+        // --- ИСТОРИЯ И РЕДАКТИРОВАНИЕ ---
         function getLocalHistory() { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); }
         function saveLocalHistory(history) { localStorage.setItem(HISTORY_KEY, JSON.stringify(history)); renderHistory(); }
 
@@ -320,18 +391,57 @@
             history.forEach(item => {
                 const div = document.createElement('div');
                 div.className = 'history-item';
+                // Кнопка удаления убрана
                 div.innerHTML = `
-                    <div class="sn">${item.sn}</div>
-                    <div class="meta">${item.site} | Тег: <span style="font-weight:bold;">${item.tag || '-'}</span></div>
+                    <div class="history-tag">🏷️ ${item.tag || 'БЕЗ ТЕГА'}</div>
+                    <div class="history-site">${item.site}</div>
+                    <div class="history-sn">SN: ${item.sn}</div>
                     <div class="history-actions">
-                        <button class="btn-edit" onclick="promptEditTag('${item.uuid}', '${item.tag || ''}')">Изменить тег</button>
-                        <button class="btn-edit" onclick="startNativeScan('edit', '${item.uuid}')">Скан QR</button>
-                        <button class="btn-edit" onclick="startBarcodeScan('edit', '${item.uuid}')">Скан ШК</button>
-                        <button class="btn-delete" onclick="deleteScan('${item.uuid}')">Удалить</button>
+                        <button class="btn-edit" onclick="promptEditTag('${item.uuid}', '${item.tag || ''}')">Изм. тег</button>
+                        <button class="btn-rescan" onclick="warnRescan('${item.uuid}')">Отсканировать заново</button>
                     </div>
                 `;
                 container.appendChild(div);
             });
+        }
+
+        function promptEditTag(uuid, currentTag) {
+            tg.showConfirm("⚠️ Внимание! Изменение тега обновит данные в ОБЩЕЙ БАЗЕ (Google Таблице). Продолжить?", function(confirmed) {
+                if (!confirmed) return;
+                const newTag = prompt("Введите новый тег:", currentTag);
+                if (newTag !== null) {
+                    executeUpdate(uuid, null, newTag.replace(/[^A-Za-z0-9\-]/g, '').toUpperCase());
+                }
+            });
+        }
+
+        function warnRescan(uuid) {
+            tg.showConfirm("⚠️ Внимание! Новый SN заменит старый в ОБЩЕЙ БАЗЕ. Продолжить?", function(confirmed) {
+                if (confirmed) {
+                    startNativeScan('edit', uuid); 
+                }
+            });
+        }
+
+        async function executeUpdate(uuid, newSn, newTag) {
+            const history = getLocalHistory();
+            const idx = history.findIndex(r => r.uuid === uuid);
+            if (idx !== -1) {
+                if (newSn) history[idx].sn = newSn;
+                if (newTag !== null && newTag !== undefined) history[idx].tag = newTag;
+                saveLocalHistory(history);
+            }
+
+            const formData = new URLSearchParams();
+            formData.append('action', 'update');
+            formData.append('uuid', uuid);
+            if (newSn) formData.append('new_sn', newSn);
+            if (newTag !== null && newTag !== undefined) formData.append('new_tag', newTag);
+
+            await sendOrQueue(formData);
+            playSound('success');
+            tg.HapticFeedback.notificationOccurred('success');
+            tg.showAlert("Данные обновлены!");
         }
 
         async function saveData() {
@@ -354,6 +464,8 @@
             document.getElementById('tag').value = '';
             checkForm(); 
             saveBtn.innerText = "Сохранить";
+            
+            playSound('success');
 
             const formData = new URLSearchParams();
             formData.append('action', 'add');
@@ -366,44 +478,7 @@
             await sendOrQueue(formData);
         }
 
-        async function updateScan(uuid, newSn, newTag) {
-            const history = getLocalHistory();
-            const idx = history.findIndex(r => r.uuid === uuid);
-            if (idx !== -1) {
-                if (newSn) history[idx].sn = newSn;
-                if (newTag !== null && newTag !== undefined) history[idx].tag = newTag;
-                saveLocalHistory(history);
-            }
-
-            const formData = new URLSearchParams();
-            formData.append('action', 'update');
-            formData.append('uuid', uuid);
-            if (newSn) formData.append('new_sn', newSn);
-            if (newTag !== null && newTag !== undefined) formData.append('new_tag', newTag);
-
-            await sendOrQueue(formData);
-        }
-
-        async function deleteScan(uuid) {
-            tg.showConfirm("Удалить это сканирование?", async function(confirmed) {
-                if (!confirmed) return;
-                const history = getLocalHistory();
-                saveLocalHistory(history.filter(r => r.uuid !== uuid));
-
-                const formData = new URLSearchParams();
-                formData.append('action', 'delete');
-                formData.append('uuid', uuid);
-                await sendOrQueue(formData);
-            });
-        }
-
-        function promptEditTag(uuid, currentTag) {
-            const newTag = prompt("Введите новый тег:", currentTag);
-            if (newTag !== null) {
-                updateScan(uuid, null, newTag.replace(/[^A-Za-z0-9\-]/g, '').toUpperCase());
-            }
-        }
-
+        // --- СЕТЬ И ОЧЕРЕДЬ ---
         async function sendOrQueue(formData) {
             if (!navigator.onLine) { queueData(formData); return; }
             try {
@@ -412,7 +487,6 @@
                 });
                 const result = await res.json();
                 if (result.status !== "success") throw new Error();
-                tg.HapticFeedback.notificationOccurred('success');
             } catch (e) {
                 queueData(formData);
             }
@@ -446,6 +520,7 @@
             
             if (failed.length === 0 && queue.length > 0) {
                 tg.showAlert(`✅ Все данные успешно отправлены в таблицу.`);
+                playSound('success');
                 tg.HapticFeedback.notificationOccurred('success');
             } else if (failed.length > 0) {
                 tg.showAlert(`⚠️ Не удалось отправить ${failed.length} записей.`);
