@@ -107,9 +107,7 @@
         const tg = window.Telegram.WebApp;
         tg.expand(); 
 
-        // ВСТАВЬТЕ СЮДА ВАШ URL ИЗ GOOGLE APPS SCRIPT (ШАГ 1)
         const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwg9H_0jXItoPzJBr0V-j1R2LD9OV0PcLCfGThDOHVpKez3E8tgPGXCp4SGqpq3rAZTkg/exec'; 
-        
         const INSTALLER_ID = tg.initDataUnsafe?.user?.id || 'unknown';
         const HISTORY_KEY = 'history_' + INSTALLER_ID;
 
@@ -163,7 +161,7 @@
                 document.getElementById('tab-btn-scanner').classList.add('active');
                 document.getElementById('tab-btn-history').classList.remove('active');
             } else {
-                stopBarcodeScanner(); 
+                stopBarcodeScanner(); // Безопасная остановка
                 document.getElementById('view-scanner').style.display = 'none';
                 document.getElementById('view-history').style.display = 'block';
                 document.getElementById('tab-btn-scanner').classList.remove('active');
@@ -316,7 +314,9 @@
             }
         }
 
+        // --- 1. НАТИВНЫЙ СКАНЕР (QR) ---
         function startNativeScan(mode, uuid = null) {
+            switchTab('scanner'); // ПРИНУДИТЕЛЬНО ПЕРЕКЛЮЧАЕМ НА ВКЛАДКУ СКАНЕРА
             initAudio();
             playSound('beep');
             scanMode = mode;
@@ -332,7 +332,9 @@
             }
         }
 
+        // --- 2. ВСТРОЕННЫЙ СКАНЕР (ШТРИХ-КОДЫ) ---
         function startBarcodeScan(mode, uuid = null) {
+            switchTab('scanner'); // ПРИНУДИТЕЛЬНО ПЕРЕКЛЮЧАЕМ НА ВКЛАДКУ СКАНЕРА
             initAudio();
             playSound('beep');
             scanMode = mode;
@@ -359,13 +361,22 @@
             });
         }
 
+        // --- ИСПРАВЛЕННАЯ ФУНКЦИЯ ОСТАНОВКИ КАМЕРЫ ---
         function stopBarcodeScanner() {
+            // Всегда возвращаем кнопки на место, даже если камера вылетела с ошибкой
+            document.getElementById('scanner-container').style.display = 'none';
+            document.getElementById('scan-buttons-group').style.display = 'block';
+            
             if (html5QrCode) {
-                html5QrCode.stop().then(() => {
-                    html5QrCode.clear();
-                    document.getElementById('scanner-container').style.display = 'none';
-                    document.getElementById('scan-buttons-group').style.display = 'block';
-                }).catch(err => console.log("Ошибка остановки", err));
+                try {
+                    html5QrCode.stop().then(() => {
+                        html5QrCode.clear();
+                    }).catch(err => {
+                        console.log("Камера уже остановлена или не была запущена", err);
+                    });
+                } catch (e) {
+                    console.log("Ошибка при остановке", e);
+                }
             }
         }
 
@@ -391,7 +402,6 @@
             history.forEach(item => {
                 const div = document.createElement('div');
                 div.className = 'history-item';
-                // Кнопка удаления убрана
                 div.innerHTML = `
                     <div class="history-tag">🏷️ ${item.tag || 'БЕЗ ТЕГА'}</div>
                     <div class="history-site">${item.site}</div>
