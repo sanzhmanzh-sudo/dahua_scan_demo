@@ -39,17 +39,25 @@
         #reader { width: 100%; }
         
         /* СПИСОК ИСТОРИИ */
-        .history-item { background: var(--tg-theme-secondary-bg-color, #f0f0f0); padding: 14px; border-radius: 8px; margin-bottom: 10px; }
+        .history-hint { font-size: 12px; color: #888; text-align: center; margin-bottom: 10px; }
+        .history-item { 
+            background: var(--tg-theme-secondary-bg-color, #f0f0f0); padding: 14px; border-radius: 8px; margin-bottom: 10px; 
+            user-select: none; -webkit-user-select: none; transition: transform 0.1s, background-color 0.1s;
+        }
+        /* Эффект при долгом нажатии */
+        .history-item.pressing { transform: scale(0.97); background: #e0e0e0; }
+        
         .history-tag { font-weight: bold; font-size: 18px; color: var(--tg-theme-text-color, #000); margin-bottom: 4px; }
         .history-site { font-size: 14px; font-weight: 500; color: var(--tg-theme-text-color, #000); margin-bottom: 4px; }
         .history-sn { font-size: 12px; color: #888; margin-bottom: 8px; }
         
         /* КНОПКИ ДЕЙСТВИЙ */
-        .history-actions { display: flex; gap: 8px; margin-top: 10px; align-items: stretch; }
-        .history-actions button { padding: 10px; font-size: 13px; margin: 0; }
+        .history-actions { display: flex; gap: 6px; margin-top: 10px; align-items: stretch; }
+        .history-actions button { padding: 8px; font-size: 12px; margin: 0; flex: 1; border-radius: 6px; }
         
-        .btn-edit { background: #ff9500; color: white; flex: 1; } 
-        .btn-rescan { background: #007aff; color: white; flex: 1.5; } 
+        .btn-edit { background: #ff9500; color: white; } 
+        .btn-rescan-qr { background: #007aff; color: white; } 
+        .btn-rescan-bk { background: #5856d6; color: white; } 
     </style>
 </head>
 <body>
@@ -100,6 +108,7 @@
     <!-- ЭКРАН 2: ИСТОРИЯ -->
     <div id="view-history" style="display: none;">
         <h3>Мои сканирования</h3>
+        <div class="history-hint">💡 Удерживайте карточку пальцем, чтобы удалить</div>
         <div id="historyList"></div>
     </div>
 
@@ -161,7 +170,7 @@
                 document.getElementById('tab-btn-scanner').classList.add('active');
                 document.getElementById('tab-btn-history').classList.remove('active');
             } else {
-                stopBarcodeScanner(); // Безопасная остановка
+                stopBarcodeScanner(); 
                 document.getElementById('view-scanner').style.display = 'none';
                 document.getElementById('view-history').style.display = 'block';
                 document.getElementById('tab-btn-scanner').classList.remove('active');
@@ -314,9 +323,8 @@
             }
         }
 
-        // --- 1. НАТИВНЫЙ СКАНЕР (QR) ---
         function startNativeScan(mode, uuid = null) {
-            switchTab('scanner'); // ПРИНУДИТЕЛЬНО ПЕРЕКЛЮЧАЕМ НА ВКЛАДКУ СКАНЕРА
+            switchTab('scanner'); 
             initAudio();
             playSound('beep');
             scanMode = mode;
@@ -332,9 +340,8 @@
             }
         }
 
-        // --- 2. ВСТРОЕННЫЙ СКАНЕР (ШТРИХ-КОДЫ) ---
         function startBarcodeScan(mode, uuid = null) {
-            switchTab('scanner'); // ПРИНУДИТЕЛЬНО ПЕРЕКЛЮЧАЕМ НА ВКЛАДКУ СКАНЕРА
+            switchTab('scanner'); 
             initAudio();
             playSound('beep');
             scanMode = mode;
@@ -361,9 +368,7 @@
             });
         }
 
-        // --- ИСПРАВЛЕННАЯ ФУНКЦИЯ ОСТАНОВКИ КАМЕРЫ ---
         function stopBarcodeScanner() {
-            // Всегда возвращаем кнопки на место, даже если камера вылетела с ошибкой
             document.getElementById('scanner-container').style.display = 'none';
             document.getElementById('scan-buttons-group').style.display = 'block';
             
@@ -372,11 +377,9 @@
                     html5QrCode.stop().then(() => {
                         html5QrCode.clear();
                     }).catch(err => {
-                        console.log("Камера уже остановлена или не была запущена", err);
+                        console.log("Камера уже остановлена", err);
                     });
-                } catch (e) {
-                    console.log("Ошибка при остановке", e);
-                }
+                } catch (e) { console.log("Ошибка при остановке", e); }
             }
         }
 
@@ -399,6 +402,7 @@
                 return;
             }
             container.innerHTML = '';
+            
             history.forEach(item => {
                 const div = document.createElement('div');
                 div.className = 'history-item';
@@ -408,15 +412,59 @@
                     <div class="history-sn">SN: ${item.sn}</div>
                     <div class="history-actions">
                         <button class="btn-edit" onclick="promptEditTag('${item.uuid}', '${item.tag || ''}')">Изм. тег</button>
-                        <button class="btn-rescan" onclick="warnRescan('${item.uuid}')">Отсканировать заново</button>
+                        <button class="btn-rescan-qr" onclick="warnRescanQR('${item.uuid}')">Скан QR</button>
+                        <button class="btn-rescan-bk" onclick="warnRescanBarcode('${item.uuid}')">Скан ШК</button>
                     </div>
                 `;
+                
+                // --- ЛОГИКА ДОЛГОГО НАЖАТИЯ ДЛЯ УДАЛЕНИЯ ---
+                let pressTimer = null;
+                
+                // Для телефонов (Touch)
+                div.addEventListener('touchstart', (e) => {
+                    div.classList.add('pressing');
+                    pressTimer = setTimeout(() => {
+                        tg.HapticFeedback.notificationOccurred('warning');
+                        warnDelete(item.uuid);
+                        div.classList.remove('pressing');
+                    }, 1000); // 1 секунда
+                });
+                
+                div.addEventListener('touchend', () => {
+                    clearTimeout(pressTimer);
+                    div.classList.remove('pressing');
+                });
+                
+                div.addEventListener('touchmove', () => {
+                    clearTimeout(pressTimer); // Отмена, если человек свайпает (скроллит)
+                    div.classList.remove('pressing');
+                });
+
+                // Для ПК (Мышь)
+                div.addEventListener('mousedown', () => {
+                    div.classList.add('pressing');
+                    pressTimer = setTimeout(() => {
+                        warnDelete(item.uuid);
+                        div.classList.remove('pressing');
+                    }, 1000);
+                });
+                
+                div.addEventListener('mouseup', () => {
+                    clearTimeout(pressTimer);
+                    div.classList.remove('pressing');
+                });
+                
+                div.addEventListener('mouseleave', () => {
+                    clearTimeout(pressTimer);
+                    div.classList.remove('pressing');
+                });
+
                 container.appendChild(div);
             });
         }
 
         function promptEditTag(uuid, currentTag) {
-            tg.showConfirm("⚠️ Внимание! Изменение тега обновит данные в ОБЩЕЙ БАЗЕ (Google Таблице). Продолжить?", function(confirmed) {
+            tg.showConfirm("⚠️ Изменение тега обновит данные в ОБЩЕЙ БАЗЕ. Продолжить?", function(confirmed) {
                 if (!confirmed) return;
                 const newTag = prompt("Введите новый тег:", currentTag);
                 if (newTag !== null) {
@@ -425,26 +473,51 @@
             });
         }
 
-        function warnRescan(uuid) {
-            tg.showConfirm("⚠️ Внимание! Новый SN заменит старый в ОБЩЕЙ БАЗЕ. Продолжить?", function(confirmed) {
-                if (confirmed) {
-                    startNativeScan('edit', uuid); 
-                }
+        function warnRescanQR(uuid) {
+            tg.showConfirm("⚠️ Новый SN заменит старый в ОБЩЕЙ БАЗЕ. Отсканировать QR?", function(confirmed) {
+                if (confirmed) startNativeScan('edit', uuid); 
+            });
+        }
+
+        function warnRescanBarcode(uuid) {
+            tg.showConfirm("⚠️ Новый SN заменит старый в ОБЩЕЙ БАЗЕ. Отсканировать Штрих-код?", function(confirmed) {
+                if (confirmed) startBarcodeScan('edit', uuid); 
+            });
+        }
+
+        // ВОЗВРАЩАЕМ ФУНКЦИЮ УДАЛЕНИЯ (вызывается по долгому нажатию)
+        function warnDelete(uuid) {
+            tg.showConfirm("⚠️ Внимание! Запись будет удалена и из ОБЩЕЙ БАЗЫ (Google Таблице). Вы уверены?", async function(confirmed) {
+                if (!confirmed) return;
+                
+                const history = getLocalHistory();
+                saveLocalHistory(history.filter(r => r.uuid !== uuid));
+                
+                const formData = new URLSearchParams();
+                formData.append('action', 'delete');
+                formData.append('uuid', uuid);
+                await sendOrQueue(formData);
+                
+                playSound('success');
+                tg.HapticFeedback.notificationOccurred('success');
             });
         }
 
         async function executeUpdate(uuid, newSn, newTag) {
             const history = getLocalHistory();
             const idx = history.findIndex(r => r.uuid === uuid);
-            if (idx !== -1) {
-                if (newSn) history[idx].sn = newSn;
-                if (newTag !== null && newTag !== undefined) history[idx].tag = newTag;
-                saveLocalHistory(history);
-            }
+            if (idx === -1) return;
+
+            if (newSn) history[idx].sn = newSn;
+            if (newTag !== null && newTag !== undefined) history[idx].tag = newTag;
+            const record = history[idx];
+            saveLocalHistory(history);
 
             const formData = new URLSearchParams();
             formData.append('action', 'update');
             formData.append('uuid', uuid);
+            formData.append('site', record.site); 
+            formData.append('installer_id', INSTALLER_ID); 
             if (newSn) formData.append('new_sn', newSn);
             if (newTag !== null && newTag !== undefined) formData.append('new_tag', newTag);
 
@@ -488,7 +561,6 @@
             await sendOrQueue(formData);
         }
 
-        // --- СЕТЬ И ОЧЕРЕДЬ ---
         async function sendOrQueue(formData) {
             if (!navigator.onLine) { queueData(formData); return; }
             try {
